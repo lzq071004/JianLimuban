@@ -123,6 +123,11 @@
   }
   .letter-sign .sign-meta{ color:var(--ink); letter-spacing:.06em; }
   .letter-sign .sign-meta + .sign-meta{ margin-top:2mm; }
+  .sign-line img.sign-img{ display:block; margin:0 auto; width:34mm; height:auto; max-height:18mm; object-fit:contain; }
+  .appendix-decl{ margin-top:8mm; text-align:right; }
+  .appendix-decl .decl-text{ text-align:left; font-size:9.5pt; color:var(--ink); margin-bottom:5mm; }
+  .appendix-decl .sign-line{ display:inline-block; min-width:34mm; border-bottom:1px solid var(--hairline); color:var(--muted); font-size:9pt; text-align:center; }
+  .appendix-decl .sign-meta{ font-size:10.5pt; letter-spacing:.06em; margin-top:2mm; }
 
   /* ============================================================
      第 3 页 · 简历（九大栏目）
@@ -362,7 +367,7 @@
     <p class="salute-2">敬礼！</p>
 
     <div class="letter-sign">
-      <div class="sign-line">（手写签名）</div>
+      <div class="sign-line"><!-- @sign -->（手写签名）</div>
       <p class="sign-meta">求职人：【姓名】</p>
       <p class="sign-meta">【2025 年 X 月 X 日】</p>
     </div>
@@ -583,6 +588,12 @@
   <!-- 按实际附件增删 <tr>…</tr> 行即可 -->
 
   <p class="appendix-note">【备注（可选）：如“以上证书原件备查”“作品集链接：xxx”。】</p>
+
+  <div class="appendix-decl">
+    <p class="decl-text">本人承诺：以上附件材料均真实有效，如有不实愿承担相应责任。</p>
+    <div class="sign-line"><!-- @sign -->（手写签名）</div>
+    <p class="sign-meta">承诺人：【姓名】</p>
+  </div>
 </div>
 
 <!-- 屏幕工具栏：仅预览时显示，打印自动隐藏 -->

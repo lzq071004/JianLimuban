@@ -4,12 +4,15 @@ import { readFile, writeFile, unlink, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = join(ROOT, '简历模板.html');   // 原始模板（保持不动）
 const EDITOR = join(ROOT, 'editor.html');       // 可视化编辑页面
 const OUTPUT = join(ROOT, '我的简历.html');     // 保存后的成品
 const STATE_FILE = join(ROOT, '简历内容.json'); // 已填内容（下次打开自动恢复）
+const DOCX_SCRIPT = join(ROOT, 'export_docx.py');   // Word 导出脚本（依赖本机 Python + python-docx）
 const HOST = '127.0.0.1';
 const PORT = 8899;
 
@@ -187,7 +190,7 @@ function renderCustoms(tpl, customs) {
   return tpl.replace('<!-- @custom-sections -->', secs);
 }
 
-const defaultState = () => ({ fields:{}, lists:JSON.parse(JSON.stringify(DEFAULTS)), accent:'cinnabar', style:'classic', photo:'', seal:'' });
+const defaultState = () => ({ fields:{}, lists:JSON.parse(JSON.stringify(DEFAULTS)), accent:'cinnabar', style:'classic', photo:'', seal:'', sign:'' });
 const nthReplace = (html, token, val, nth) => {
   const n = nth == null ? 1 : nth;
   const parts = html.split(token);
@@ -213,6 +216,11 @@ function render(tpl, state) {
   if (typeof state.seal === 'string' && state.seal.startsWith('data:image/')) {
     html = html.split('<div class="seal" aria-hidden="true"><span>【姓】</span></div>')
                .join(`<div class="seal seal-img" aria-hidden="true" style="background-image:url('${state.seal}')"></div>`);
+  }
+  // 手写签名：求职信落款 + 附件页承诺处（不传图片则保留“（手写签名）”提示文字）
+  if (typeof state.sign === 'string' && state.sign.startsWith('data:image/')) {
+    html = html.split('<!-- @sign -->（手写签名）')
+               .join(`<img class="sign-img" src="${state.sign}" alt="手写签名">`);
   }
   for (const key of Object.keys(REGIONS)) html = renderRegion(html, key, lists[key]);
   // 技能区两个分组都删光时，整节「特长技能」消失
@@ -262,6 +270,73 @@ function normalizeState(state) {
   return { ...base, ...state, lists };
 }
 
+// ==================== 多格式导出 ====================
+function findPython(){
+  const cands = [
+    process.env.PYTHON,
+    'python',
+    'C:/Users/li193/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe',
+  ].filter(Boolean);
+  for (const c of cands){
+    try { const r = spawnSync(c, ['--version'], { timeout: 8000 }); if (!r.error && r.status === 0) return c; } catch { /* 下一个 */ }
+  }
+  return null;
+}
+function findChrome(){
+  const cands = [
+    process.env.CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  ].filter(Boolean);
+  return cands.find(c => existsSync(c)) || null;
+}
+function txtLine(L, k, v){ if (v != null && String(v).trim() !== '') L.push(`${k}：${String(v).trim()}`); }
+function buildText(state){
+  const f = state.fields || {}, lists = state.lists || {};
+  const L = [];
+  const lvTxt = n => ['', '了解', '一般', '熟练', '精通', '专家'][Math.max(1, Math.min(5, n | 0))] || '熟练';
+  L.push('================ 个人简历（文本版） ================'); L.push('');
+  txtLine(L, '姓名', f.name); txtLine(L, '性别', f.gender); txtLine(L, '出生年月', f.birth);
+  txtLine(L, '民族', f.nation); txtLine(L, '籍贯', f.origin); txtLine(L, '政治面貌', f.politics);
+  txtLine(L, '最高学历', f.degree); txtLine(L, '电话', f.phone); txtLine(L, '邮箱', f.email); txtLine(L, '现居', f.city);
+  L.push('');
+  txtLine(L, '求职意向', f.intent || f.job); txtLine(L, '期望城市', f.city2); txtLine(L, '期望薪资', f.salary);
+  txtLine(L, '工作性质', f.workType); txtLine(L, '到岗时间', f.onboard);
+  if (f.decl && String(f.decl).trim()){ L.push(''); L.push('求职宣言：' + String(f.decl).trim()); }
+  L.push(''); txtLine(L, '毕业院校', f.school); txtLine(L, '毕业时间', f.gradTime);
+  L.push('———— 教育经历 ————');
+  (lists.edus || []).forEach((e, i) => {
+    L.push(`（${i + 1}）${[e.school, e.degree, e.major, e.time].filter(x => x && String(x).trim()).join(' · ')}`);
+    if (e.courses && String(e.courses).trim()) L.push('主修课程：' + String(e.courses).trim());
+  });
+  L.push('———— 特长技能 ————');
+  [...(lists.skillsA || []), ...(lists.skillsB || [])].forEach(s => {
+    if ((s.name || '').trim()) L.push(`${s.name}（${lvTxt(s.lv)}）`);
+  });
+  L.push('———— 项目经历 ————');
+  (lists.projects || []).forEach((p, i) => {
+    L.push(`（${i + 1}）${[p.name, p.role && ('担任：' + p.role), p.time].filter(x => x && String(x).trim()).join(' · ')}`);
+    if (p.desc && String(p.desc).trim()) L.push('简介：' + String(p.desc).trim());
+    (p.bullets || []).forEach(b => { if (b && String(b).trim()) L.push('  · ' + String(b).trim()); });
+  });
+  L.push('———— 社会实践经历 ————');
+  (lists.socials || []).forEach((s, i) => L.push(`（${i + 1}）${[s.name, s.role, s.time].filter(x => x && String(x).trim()).join(' · ')}`));
+  L.push('———— 培训 / 工作经历 ————');
+  (lists.works || []).forEach((w, i) => L.push(`（${i + 1}）${[w.name, w.role, w.time].filter(x => x && String(x).trim()).join(' · ')}`));
+  L.push('———— 荣誉奖励 ————');
+  (lists.honors || []).forEach((h, i) => L.push(`（${i + 1}）${[h.y, h.t].filter(x => x && String(x).trim()).join(' · ')}`));
+  L.push('———— 自我评价 / 兴趣爱好 ————');
+  txtLine(L, '自我评价', f.selfEval); txtLine(L, '兴趣爱好', f.hobby);
+  (lists.customs || []).forEach(c => {
+    if ((c.title || '').trim()){ L.push('———— ' + c.title + ' ————'); L.push(String(c.content || '').trim()); }
+  });
+  L.push('———— 附件清单 ————');
+  (lists.appendix || []).forEach((a, i) => L.push(`${cnNum(i + 1)}、${[a.name, a.org && ('（' + a.org + '）'), a.count && ('× ' + a.count)].filter(x => x && String(x).trim()).join(' ')}`));
+  return L.join('\n');
+}
+
 const server = createServer(async (req, res) => {
   const send = (code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
   try {
@@ -294,6 +369,51 @@ const server = createServer(async (req, res) => {
       if (existsSync(OUTPUT)) await unlink(OUTPUT);
       if (existsSync(STATE_FILE)) await unlink(STATE_FILE);
       return send(200, JSON.stringify({ ok:true, state: defaultState() }));
+    }
+    if (p === '/api/export' && req.method === 'POST') {
+      const fmt = u.searchParams.get('fmt') || 'html';
+      const state = normalizeState(JSON.parse(await readBody(req)));
+      const tpl = await template();
+      const html = render(tpl, state);
+      const attach = (type, name) => ({ 'Content-Type': type, 'Content-Disposition': `attachment; filename="${name}"` });
+      if (fmt === 'html') { res.writeHead(200, attach('text/html; charset=utf-8', 'resume.html')); res.end(html); return; }
+      if (fmt === 'txt')  { res.writeHead(200, attach('text/plain; charset=utf-8', 'resume.txt')); res.end('\uFEFF' + buildText(state)); return; }
+      if (fmt === 'docx') {
+        const py = findPython();
+        if (!py) return send(500, JSON.stringify({ error: '未找到 Python，无法导出 Word' }));
+        const t = Date.now();
+        const inF = join(tmpdir(), `dsh-resume-${t}.json`);
+        const outF = join(tmpdir(), `dsh-resume-${t}.docx`);
+        await writeFile(inF, JSON.stringify(state), 'utf8');
+        const r = spawnSync(py, [DOCX_SCRIPT, inF, outF], { timeout: 30000 });
+        await unlink(inF).catch(() => {});
+        if (r.error || r.status !== 0) return send(500, JSON.stringify({ error: 'Word 导出失败：' + String((r.stderr && r.stderr.toString()) || (r.error && r.error.message) || r.status) }));
+        const buf = await readFile(outF);
+        await unlink(outF).catch(() => {});
+        res.writeHead(200, attach('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'resume.docx'));
+        res.end(buf); return;
+      }
+      if (fmt === 'pdf') {
+        const chrome = findChrome();
+        if (!chrome) return send(500, JSON.stringify({ error: '未找到 Chrome/Edge，无法导出 PDF；请点「打印」用浏览器导出' }));
+        const t = Date.now();
+        const inF = join(tmpdir(), `dsh-resume-${t}.html`);
+        const outF = join(tmpdir(), `dsh-resume-${t}.pdf`);
+        await writeFile(inF, html, 'utf8');
+        const r = spawnSync(chrome, [
+          '--headless=new', '--disable-gpu', '--print-to-pdf-no-header',
+          `--user-data-dir=${join(tmpdir(), `dsh-chrome-${t}`)}`,
+          `--print-to-pdf=${outF}`,
+          'file:///' + inF.replace(/\\/g, '/'),
+        ], { timeout: 60000 });
+        await unlink(inF).catch(() => {});
+        if (r.error || r.status !== 0 || !existsSync(outF)) return send(500, JSON.stringify({ error: 'PDF 导出失败：请点「打印」用浏览器导出' }));
+        const buf = await readFile(outF);
+        await unlink(outF).catch(() => {});
+        res.writeHead(200, attach('application/pdf', 'resume.pdf'));
+        res.end(buf); return;
+      }
+      return send(400, JSON.stringify({ error: '未知格式：' + fmt }));
     }
     send(404, JSON.stringify({ error:'not found' }));
   } catch (e) {

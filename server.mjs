@@ -208,6 +208,203 @@ async function template() {
   return tplCache;
 }
 
+// ==================== A4 自动适配引擎（按填入量动态调整版面，防止超出 A4） ====================
+const FIT_BLOCK = `
+<style>
+/* 第一步：收紧排版（字号不变） */
+body .sheet.fit-tight { padding: 10mm 14mm; }
+.fit-tight .masthead { margin-bottom: 4mm; }
+.fit-tight .rule-double { margin-bottom: 3mm; }
+.fit-tight .sec { margin-bottom: 3.5mm; }
+.fit-tight .columns { gap: 5mm; }
+.fit-tight .kv, .fit-tight .kv-compact, .fit-tight .mh-contact,
+.fit-tight .entry-sub, .fit-tight .entry-desc, .fit-tight .entry-bullets li { line-height: 1.55; }
+.fit-tight .entry-bullets li { margin-bottom: 1mm; }
+.fit-tight .kv-compact { margin-bottom: 1mm; }
+.fit-tight .photo { width: 20mm; height: 28mm; margin-bottom: 2mm; }
+.fit-tight .meter { height: 2.6mm; }
+.fit-tight .attach-table th, .fit-tight .attach-table td { padding: 2.4mm 2mm; }
+.fit-tight .cert-card { margin-bottom: 3mm; }
+.fit-tight .sign-area { margin-top: 4mm; }
+/* 打印兜底：跨页时在栏目/条目边界断开，不切行 */
+.sec, .entry, .cert-card, .attach-table tr, .sign-line { break-inside: avoid; }
+</style>
+<script>
+(function () {
+  var MAX = 1122; /* 297mm @ 96dpi，留 1px 容差 */
+  var timer = null;
+  function fit() {
+    if (document.querySelector('.sheet.fit-split')) return; /* 已拆分过，无需重排 */
+    var sheets = document.querySelectorAll('.sheet');
+    var i, s;
+    for (i = 0; i < sheets.length; i++) {
+      s = sheets[i];
+      var old = s.querySelector(':scope > .sheet-fit');
+      if (old) { while (old.firstChild) s.insertBefore(old.firstChild, old); s.removeChild(old); }
+      s.classList.remove('fit-tight');
+      s.style.overflow = '';
+    }
+    /* 第一步：超页的页面收紧间距 */
+    for (i = 0; i < sheets.length; i++) {
+      s = sheets[i];
+      if (s.scrollHeight <= MAX + 2) continue;
+      s.classList.add('fit-tight');
+    }
+    /* 第二步：仍超页 → 等比缩小；超得太多（>1.6 倍）→ 按栏目拆分成多页 */
+    for (i = 0; i < sheets.length; i++) {
+      s = sheets[i];
+      if (s.scrollHeight <= MAX + 2) continue;
+      var need = (MAX - 2) / s.scrollHeight;
+      if (need >= 0.62) {
+        var d = document.createElement('div');
+        d.className = 'sheet-fit';
+        while (s.firstChild) d.appendChild(s.firstChild);
+        s.appendChild(d);
+        d.style.transform = 'scale(' + need + ')';
+        d.style.transformOrigin = 'top left';
+        d.style.width = (100 / need) + '%';
+        d.style.marginBottom = '-' + Math.round(d.scrollHeight * (1 - need)) + 'px';
+        s.style.overflow = 'hidden';
+      } else {
+        splitSheet(s);
+      }
+    }
+  }
+  function measure(el, width) { /* 临时挂载测量高度 */
+    var host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;width:' + width + 'px';
+    document.body.appendChild(host);
+    host.appendChild(el);
+    var h = el.scrollHeight;
+    host.removeChild(el);
+    host.remove();
+    return h;
+  }
+  function expand(node, s) { /* 把过大的原子块拆成可独立成页的小块 */
+    if (node.__splitTried) return null;
+    node.__splitTried = true;
+    var width = s.clientWidth;
+    if (node.classList.contains('sec')) {
+      var h2 = node.querySelector('h2, .sec-title');
+      var blocks = [];
+      for (var i = 0; i < node.children.length; i++) {
+        var c = node.children[i];
+        if (c === h2) continue;
+        if (c.tagName === 'UL' || c.tagName === 'OL') { for (var j = 0; j < c.children.length; j++) blocks.push(c.children[j]); }
+        else blocks.push(c);
+      }
+      var ulProto = node.querySelector('ul, ol');
+      var secs = [], cur = null, curUl = null, n = 0;
+      function flush() { if (cur && n > 0) secs.push(cur); cur = null; curUl = null; n = 0; }
+      for (var k = 0; k < blocks.length; k++) {
+        var b = blocks[k];
+        if (!cur) { cur = node.cloneNode(false); if (h2) cur.appendChild(h2.cloneNode(true)); }
+        if (b.tagName === 'LI') {
+          if (!curUl) { curUl = ulProto ? ulProto.cloneNode(false) : document.createElement('ul'); cur.appendChild(curUl); }
+          curUl.appendChild(b);
+        } else { curUl = null; cur.appendChild(b); }
+        n++;
+        if (n > 1 && measure(cur, width) > MAX + 2) {
+          if (b.tagName === 'LI') { curUl.removeChild(b); if (!curUl.children.length) cur.removeChild(curUl); }
+          else cur.removeChild(b);
+          flush();
+          blocks.splice(k + 1, 0, b); /* 下一轮重新处理最后这一块 */
+        }
+      }
+      flush();
+      return secs;
+    }
+    if (node.classList.contains('attach-table')) {
+      var thead = node.querySelector('thead');
+      var trs = node.querySelectorAll('tbody tr');
+      var tables = [], cur2 = null;
+      for (var m = 0; m < trs.length; m++) {
+        if (!cur2) { cur2 = node.cloneNode(false); if (thead) cur2.appendChild(thead.cloneNode(true)); cur2.appendChild(document.createElement('tbody')); }
+        cur2.querySelector('tbody').appendChild(trs[m]);
+        if (measure(cur2, width) > MAX + 2) { cur2.querySelector('tbody').removeChild(trs[m]); tables.push(cur2); cur2 = null; m--; }
+      }
+      if (cur2) tables.push(cur2);
+      return tables;
+    }
+    return null;
+  }
+  function splitSheet(s) { /* 把一张超长的纸拆成多张 A4，按栏目边界断开 */
+    var atoms = [];
+    (function walk(root) {
+      for (var i = 0; i < root.children.length; i++) {
+        var el = root.children[i];
+        var cls = el.classList;
+        if (cls.contains('masthead') || cls.contains('sec') || cls.contains('attach-table') || cls.contains('cert-grid') || cls.contains('appendix-decl') || cls.contains('sign-line')) { atoms.push(el); }
+        else walk(el);
+      }
+    })(s);
+    var pages = [];
+    function newPage() { /* 挂到文档里（屏幕外）才能量高度 */
+      var c = s.cloneNode(false);
+      c.classList.add('fit-split');
+      c.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;';
+      var w = document.createElement('div');
+      w.className = 'sheet-fit';
+      c.appendChild(w);
+      document.body.appendChild(c);
+      pages.push(c);
+      return c;
+    }
+    function place(node, force) {
+      var last = pages[pages.length - 1];
+      if (!last) last = newPage();
+      var w = last.querySelector('.sheet-fit');
+      w.appendChild(node);
+      if (last.scrollHeight > MAX + 2) {
+        w.removeChild(node);
+        var canSplit = !node.__splitTried && (node.classList.contains('sec') || node.classList.contains('attach-table'));
+        if (!w.firstChild && canSplit) {
+          var sub = expand(node, s);
+          if (sub && sub.length) { for (var u = 0; u < sub.length; u++) place(sub[u], false); return; }
+        }
+        if (w.firstChild || force) {
+          last = newPage();
+          w = last.querySelector('.sheet-fit');
+          w.appendChild(node);
+          if (last.scrollHeight > MAX + 2 && canSplit) {
+            w.removeChild(node);
+            var sub2 = expand(node, s);
+            if (sub2 && sub2.length) { for (var v = 0; v < sub2.length; v++) place(sub2[v], false); return; }
+            w.appendChild(node); /* 无法再拆，接受自然分页 */
+          }
+        } else {
+          w.appendChild(node); /* 单块超过一页，接受自然分页 */
+        }
+      }
+    }
+    for (var a = 0; a < atoms.length; a++) {
+      var isMast = atoms[a].classList.contains('masthead');
+      place(atoms[a], isMast && pages.length === 0);
+    }
+    (function clean(root) { /* 清掉被搬空的容器 */
+      var kids = [];
+      for (var i = 0; i < root.children.length; i++) kids.push(root.children[i]);
+      for (var k = 0; k < kids.length; k++) clean(kids[k]);
+      if (root !== s && root.children.length === 0) {
+        var c2 = root.classList;
+        if (c2.contains('columns') || c2.contains('rail') || c2.contains('main') || c2.contains('skill-group') || root.tagName === 'UL' || root.tagName === 'OL') root.parentNode && root.parentNode.removeChild(root);
+      }
+    })(s);
+    var frag = document.createDocumentFragment();
+    for (var p = 0; p < pages.length; p++) { pages[p].style.cssText = ''; frag.appendChild(pages[p]); }
+    s.parentNode.insertBefore(frag, s);
+    s.parentNode.removeChild(s);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', fit);
+  } else { fit(); }
+  window.addEventListener('resize', function () {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(fit, 150);
+  });
+})();
+</script>`;
+
 function render(tpl, state) {
   const fields = state.fields || {};
   const lists = state.lists || {};
@@ -249,6 +446,8 @@ function render(tpl, state) {
     html = html.replace(/<div class="photo">[\s\S]*?<\/div>/,
       `<img src="${state.photo}" alt="证件照" style="width:22mm;height:31mm;object-fit:cover;display:block;margin:0 auto 3mm;">`);
   }
+  // A4 自动适配引擎：随填写量自动调整版面
+  html = html.replace('</body>', FIT_BLOCK + '</body>');
   return html;
 }
 
@@ -341,7 +540,7 @@ function buildText(state){
 }
 
 const server = createServer(async (req, res) => {
-  const send = (code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+  const send = (code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
   try {
     const u = new URL(req.url, `http://${HOST}:${PORT}`);
     const p = decodeURIComponent(u.pathname);

@@ -162,10 +162,13 @@ function renderRegion(tpl, key, items) {
   const parts = inner.slice(fi + mark.length).split(mark);
   let suffix = '';
   if (r.closeTag) {
-    const last = parts[parts.length - 1];
+    let last = parts[parts.length - 1];
+    let tail = '';
+    const cut = last.lastIndexOf('<!--');
+    if (cut >= 0) { tail = last.slice(cut); last = last.slice(0, cut); }
     const si = last.lastIndexOf(r.closeTag);
     if (si >= 0) {
-      suffix = last.slice(si + r.closeTag.length).trim();
+      suffix = (last.slice(si + r.closeTag.length) + tail).trim();
       parts[parts.length - 1] = last.slice(0, si + r.closeTag.length);
     }
   }

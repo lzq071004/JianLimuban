@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>简历可视化编辑器</title>
+<script src="/fields.js"></script>
+<style>
+  :root{ --ink:#1a1814; --accent:#b03a2e; --bg:#f3efe6; --card:#fffdf8; --line:#e4ded0; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; }
+  body{ font:14px/1.6 "Microsoft YaHei","PingFang SC",sans-serif; color:var(--ink); background:var(--bg); }
+  header{
+    position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+    padding:12px 20px; background:var(--ink); color:#fff;
+  }
+  header h1{ font-size:17px; margin:0; font-weight:600; letter-spacing:.06em; }
+  header .sp{ flex:1; }
+  .btn{
+    border:1px solid #0000; border-radius:8px; padding:8px 18px; cursor:pointer;
+    font:600 14px "Microsoft YaHei",sans-serif; letter-spacing:.05em; transition:.15s;
+  }
+  .btn.main{ background:var(--accent); color:#fff; }
+  .btn.main:hover{ filter:brightness(1.1); }
+  .btn.ghost{ background:#0000; color:inherit; border-color:#7772; }
+  .btn.ghost:hover{ border-color:#fff9; }
+  .btn.danger{ background:#0000; color:#ffb3a7; border-color:#b03a2e88; }
+  .btn.danger:hover{ background:#b03a2e22; }
+  .dots{ display:flex; gap:8px; }
+  .dot{ width:18px; height:18px; border-radius:50%; border:2px solid #fff8; cursor:pointer; transition:.15s; }
+  .dot.on{ border-color:#fff; transform:scale(1.2); }
+  .dot[data-c="cinnabar"]{ background:#b03a2e; }
+  .dot[data-c="indigo"]{ background:#2f4b6b; }
+  .dot[data-c="forest"]{ background:#2e5d50; }
+  .styleb{ border:1px solid #7775; background:#0000; color:inherit; border-radius:999px; padding:6px 14px; cursor:pointer; font:600 13px "Microsoft YaHei",sans-serif; letter-spacing:.05em; transition:.15s; }
+  .styleb.on{ background:#fff; color:var(--ink); border-color:#fff; }
+
+  .wrap{ display:flex; gap:18px; padding:18px 20px 60px; align-items:flex-start; }
+  aside{ width:430px; flex:none; }
+  details{ background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:12px; overflow:hidden; }
+  summary{
+    cursor:pointer; padding:11px 14px; font-weight:600; list-style:none;
+    display:flex; align-items:center; justify-content:space-between; user-select:none;
+  }
+  summary::before{ content:"▸"; margin-right:8px; color:var(--accent); font-size:11px; transition:.15s; }
+  details[open] summary::before{ transform:rotate(90deg); }
+  .num{ font-size:12px; color:#8a8378; font-weight:400; }
+  .gbody{ padding:4px 14px 14px; }
+  .fld{ display:block; margin-bottom:10px; }
+  .fl{ display:block; font-size:12px; color:#8a8378; margin-bottom:4px; }
+  input[type=text], textarea{
+    width:100%; border:1px solid var(--line); border-radius:8px; padding:8px 10px;
+    font:14px/1.6 "Microsoft YaHei",sans-serif; color:var(--ink); background:#fff;
+  }
+  input[type=text]:focus, textarea:focus{ outline:2px solid var(--accent); outline-offset:-1px; border-color:var(--accent); }
+  textarea{ resize:vertical; min-height:44px; }
+  .grid2{ display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+
+  .photo-box{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding:10px; background:#faf6ec; border-radius:10px; }
+  .photo-box .tip{ width:100%; font-size:12px; color:#8a8378; }
+  .chk{ display:flex; align-items:center; gap:6px; font-size:12px; color:#8a8378; cursor:pointer; }
+
+  .list-block{ border-top:1px dashed var(--line); padding-top:10px; margin-top:10px; }
+  .list-block:first-child{ border-top:0; padding-top:0; margin-top:0; }
+  .lb-title{ margin:0 0 8px; font-size:13px; color:#5c564b; font-weight:600; }
+  .item-card{ border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:10px; background:#fff; }
+  .item-head{ display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .item-no{ font-size:12px; color:var(--accent); font-weight:600; }
+  .del-btn{
+    border:0; background:transparent; color:#b03a2e; cursor:pointer; font-size:12px; padding:2px 6px; border-radius:6px;
+  }
+  .del-btn:hover{ background:#b03a2e14; }
+  .item-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; }
+  .item-grid .full{ grid-column:1 / -1; }
+  .skill-row{ display:flex; gap:10px; align-items:center; }
+  .skill-row input{ flex:1; }
+  .lvbtns{ display:flex; gap:4px; }
+  .lvbtns button{
+    width:22px; height:22px; border-radius:50%; border:1px solid var(--line); background:#fff; cursor:pointer; font-size:11px; color:#8a8378;
+  }
+  .lvbtns button.on{ background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700; }
+  .bullets{ margin-top:8px; }
+  .bullet-row{ display:flex; gap:6px; margin-bottom:6px; align-items:flex-start; }
+  .bullet-row input{ flex:1; }
+  .bullet-row .x{
+    width:26px; height:34px; flex:none; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; color:#b03a2e;
+  }
+  .bullet-row .x:hover{ background:#b03a2e14; }
+  .mini-add, .add-btn{
+    display:block; width:100%; border:1px dashed #b8ae99; background:#faf6ec; border-radius:8px;
+    padding:8px; cursor:pointer; color:#7a7366; font-size:13px; transition:.15s;
+  }
+  .mini-add{ width:auto; padding:4px 12px; margin-top:6px; }
+  .mini-add:hover, .add-btn:hover{ border-color:var(--accent); color:var(--accent); background:#b03a2e0a; }
+  .empty-hint{ font-size:12px; color:#8a8378; padding:8px 0; }
+
+  main{ flex:1; min-width:0; position:sticky; top:70px; }
+  .stage{
+    overflow:auto; border:1px solid var(--line); border-radius:12px; background:#ded6c4;
+    padding:24px 16px; max-height:calc(100vh - 110px);
+  }
+  .frame-box{ transform-origin:top center; width:840px; margin:0 auto; }
+  iframe{ width:840px; height:4492px; border:0; background:#fff; display:block; box-shadow:0 4px 24px #0003; }
+  #status{ font-size:12px; color:#8a8378; margin-top:8px; text-align:center; }
+  #toast{
+    position:fixed; left:50%; bottom:36px; transform:translateX(-50%) translateY(20px);
+    background:var(--ink); color:#fff; padding:10px 22px; border-radius:999px; font-size:14px;
+    opacity:0; pointer-events:none; transition:.25s; z-index:50;
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%); }
+</style>
+</head>
+<body>
+<header>
+  <h1>简历可视化编辑器</h1>
+  <div class="dots" id="accentDots">
+    <button class="dot on" data-c="cinnabar" title="朱红"></button>
+    <button class="dot" data-c="indigo" title="黛蓝"></button>
+    <button class="dot" data-c="forest" title="墨绿"></button>
+  </div>
+  <div class="dots" id="styleBtns" title="简历样式">
+    <button class="styleb on" data-style="classic">书卷</button>
+    <button class="styleb" data-style="modern">简约</button>
+    <button class="styleb" data-style="ink">墨印</button>
+  </div>
+  <span class="sp"></span>
+  <button class="btn ghost" id="sampleBtn" type="button">示例数据</button>
+  <button class="btn ghost" id="resetBtn" type="button">初始化</button>
+  <button class="btn danger" id="printBtn" type="button">打印 / 导出 PDF</button>
+  <button class="btn main" id="saveBtn" type="button">保存简历</button>
+</header>
+
+<div class="wrap">
+  <aside id="form"></aside>
+  <main>
+    <div class="stage" id="stage">
+      <div class="frame-box" id="box"><iframe id="frame" title="简历预览"></iframe></div>
+      <div id="status">正在载入模板…</div>
+    </div>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
+
+const LIST_META = {
+  skillsA: { label:'专业技能', kind:'skill', add:'＋ 添加技能' },
+  skillsB: { label:'语言能力', kind:'skill', add:'＋ 添加语言' },
+  honors:  { label:'荣誉条目', kind:'honor', add:'＋ 添加荣誉' },
+  edus:    { label:'教育经历', kind:'edu', add:'＋ 添加教育经历', fields:[['school','学校名称'],['time','就读时间'],['degree','学历'],['major','专业'],['courses','主修课程']] },
+  projects:{ label:'项目记录', kind:'entry', add:'＋ 添加项目', fields:[['name','项目名称'],['time','起止时间'],['role','担任角色'],['desc','项目简介']] },
+  socials: { label:'社会实践记录', kind:'entry', add:'＋ 添加实践经历', fields:[['name','组织名称'],['time','起止时间'],['role','担任职务']] },
+  works:   { label:'培训 / 工作记录', kind:'entry', add:'＋ 添加工作 / 培训经历', fields:[['name','公司 / 机构名称'],['time','起止时间'],['role','职位'],['form','形式']] },
+  appendix:{ label:'附件行', kind:'appendix', add:'＋ 添加附件行', fields:[['name','材料名称'],['org','颁发机构 / 时间'],['count','份数']] },
+  customs: { label:'自定义栏目（显示在简历页底部，通栏）', kind:'custom', add:'＋ 添加自定义栏目' },
+};
+
+const GROUPS = [
+  { key:'cover',     title:'第 1 页 · 封面', num:'9 项' },
+  { key:'letter',    title:'第 2 页 · 求职信', num:'10 项' },
+  { key:'basic',     title:'第 3 页 · 个人基本情况', num:'6 项 + 照片', photo:true },
+  { key:'skills',    title:'第 3 页 · 特长技能（可增删）', lists:['skillsA','skillsB'] },
+  { key:'honors',    title:'第 3 页 · 荣誉奖励（可增删）', lists:['honors'] },
+  { key:'about',     title:'第 3 页 · 自我评价 / 兴趣爱好', num:'2 项' },
+  { key:'objective', title:'第 3 页 · 求职意向', num:'5 项' },
+  { key:'education', title:'第 3 页 · 教育背景（可增删）', lists:['edus'] },
+  { key:'projects',  title:'第 3 页 · 项目经历（可增删）', lists:['projects'] },
+  { key:'social',    title:'第 3 页 · 社会实践经历（可增删）', lists:['socials'] },
+  { key:'work',      title:'第 3 页 · 培训 / 工作经历（可增删）', lists:['works'] },
+  { key:'appendix',  title:'第 4 页 · 附件（可增删）', lists:['appendix'], extra:'aNote' },
+  { key:'customs',   title:'自定义栏目 · 可选（可增删）', lists:['customs'] },
+];
+
+const CN = ['零','一','二','三','四','五','六','七','八','九'];
+function cnNum(n){ if(n<1)return ''; if(n<10)return CN[n]; if(n<20)return '十'+(n%10?CN[n%10]:''); return CN[Math.floor(n/10)]+'十'+(n%10?CN[n%10]:''); }
+function noLabel(key, i){
+  if (key === 'appendix') return cnNum(i + 1);
+  const map = { skillsA:'技能', skillsB:'语言', honors:'荣誉', edus:'教育经历', projects:'项目', socials:'实践', works:'工作', customs:'栏目' };
+  return (map[key] || '条目') + ' ' + (i + 1);
+}
+function defaultItem(key){
+  const m = LIST_META[key];
+  if (m.kind === 'skill') return { name:'', lv:3 };
+  if (m.kind === 'honor') return { y:'', t:'' };
+  if (m.kind === 'edu') return { school:'', time:'', degree:'', major:'', courses:'' };
+  if (m.kind === 'custom') return { title:'', content:'' };
+  if (m.kind === 'appendix') return { name:'', org:'', count:'', img:'' };
+  const base = { name:'', time:'', role:'', bullets:['',''] };
+  if (key === 'works') base.form = '';
+  if (m.kind === 'entry') base.desc = '';
+  return base;
+}
+const freshState = () => ({
+  fields:{}, lists:JSON.parse(JSON.stringify(window.DEFAULTS)), accent:'cinnabar', style:'classic', photo:'', seal:''
+});
+let state = freshState();
+
+/* ---------- 示例数据（一键填入，便于预览成品效果） ---------- */
+const SAMPLE = {
+  fields: {
+    company:'杭州云帆科技有限公司', job:'前端开发工程师', name:'张三', seal:'',
+    intent:'前端开发工程师', phone:'138-0000-0000', email:'zhangsan@example.com', city:'杭州',
+    coverDate:'2025 年 3 月', salutation:'招聘负责人', letterJob:'前端开发工程师', gradTime:'2025 年 6 月',
+    school:'杭州科技大学', letterMajor:'软件工程',
+    letterBg:'有 2 年校园项目与一段大厂实习经历，主攻 React 技术栈，专业方向与岗位高度对口。',
+    letterExp1:'负责校园二手交易平台「易物校园」的前端开发，上线后注册用户 3000+，获校创新创业大赛一等奖；',
+    letterExp2:'担任校学生会技术部部长，组织校级程序设计大赛，获校优秀学生干部称号',
+    letterQ:'扎实的编码基础、良好的沟通协作能力与责任心',
+    letterDate:'2025 年 3 月 5 日', gender:'男', birth:'2003.06', nation:'汉族', origin:'浙江杭州',
+    politics:'中共党员', degree:'本科',
+    selfEval:'认真做事，热爱技术。',
+    hobby:'阅读｜羽毛球｜摄影', city2:'杭州', salary:'面议', workType:'全职', onboard:'随时到岗',
+    decl:'用扎实的技术与负责的态度，为团队创造价值。',
+    aNote:'以上证书原件备查。',
+  },
+  lists: {
+    skillsA: [{ name:'HTML / CSS / JavaScript（ES6+）', lv:5 }, { name:'React + TypeScript', lv:4 }, { name:'Vue 3 / 工程化（Vite）', lv:4 }],
+    skillsB: [{ name:'英语 CET-6，可阅读英文技术文档', lv:4 }],
+    honors: [{ y:'2024.10', t:'国家励志奖学金（专业前 5%）' }, { y:'2023.06', t:'蓝桥杯省赛一等奖' }],
+    edus: [{ school:'杭州科技大学', time:'2021.09 – 2025.06', degree:'本科 · 软件工程专业', major:'', courses:'数据结构、操作系统、计算机网络、Web 前端开发' }],
+    projects: [
+      { name:'「易物校园」二手交易平台', time:'2024.03 – 2024.09', role:'前端负责人', desc:'校园二手交易平台，支持商品发布、即时聊天与订单管理。',
+        bullets: ['使用 React + TypeScript 重构前端，抽离 20+ 可复用组件，首屏加载时间降低 45%；', '上线 3 个月注册用户 3000+，月均交易 500 单，获校创新创业大赛一等奖。'] },
+      { name:'个人博客系统', time:'2023.09 – 2024.01', role:'独立开发', desc:'基于 Vue 3 + Vite 的个人技术博客，支持 Markdown 写作与全文搜索。',
+        bullets: ['独立完成前后端开发与部署，日均访问 200+。'] },
+    ],
+    socials: [{ name:'校学生会 · 技术部', time:'2022.09 – 2023.06', role:'部长',
+      bullets: ['组织校级程序设计大赛，参赛 300 余人；', '负责学生会官网维护与活动海报设计。'] }],
+    works: [{ name:'杭州云帆科技有限公司', time:'2024.07 – 2024.09', role:'前端实习生', form:'实习',
+      bullets: ['参与公司官网重构，负责活动页与数据看板开发；', '将页面性能指标（LCP）从 3.2s 优化至 1.4s，获导师好评。'] }],
+    appendix: [
+      { name:'学历 / 学位证书', org:'杭州科技大学 · 2025.06', count:'各 1 份', img:'' },
+      { name:'成绩单（加盖公章）', org:'教务处 · 2025.06', count:'1 份', img:'' },
+      { name:'英语等级证书：CET-6', org:'教育部考试中心 · 2023.12', count:'1 份', img:'' },
+      { name:'荣誉证书：国家励志奖学金', org:'杭州科技大学 · 2024.12', count:'1 份', img:'' },
+      { name:'技能证书：计算机等级考试', org:'教育部考试中心 · 2023.09', count:'1 份', img:'' },
+      { name:'实习证明', org:'杭州云帆科技有限公司 · 2024.09', count:'1 份', img:'' },
+    ],
+    customs: [],
+  },
+  accent:'cinnabar', style:'classic', photo:'', seal:''
+};
+
+/* ---------- 表单构建 ---------- */
+function fieldItem(f){
+  const wrap = el('label', 'fld');
+  const lab = el('span', 'fl'); lab.textContent = f.label;
+  const inp = el(f.textarea ? 'textarea' : 'input');
+  inp.id = 'f_' + f.id;
+  if (f.textarea) inp.rows = 2;
+  else { inp.type = 'text'; if (f.width) inp.style.width = f.width; }
+  inp.placeholder = f.token;
+  wrap.appendChild(lab); wrap.appendChild(inp);
+  return wrap;
+}
+function photoCard(){
+  const box = el('div', 'photo-box');
+  box.innerHTML =
+    '<input type="file" id="photo" accept="image/*" style="display:none">' +
+    '<input type="file" id="sealFile" accept="image/*" style="display:none">' +
+    '<button class="btn ghost" id="photoBtn" type="button">选择证件照（22×31mm）</button>' +
+    '<label class="chk"><input type="checkbox" id="photoRefresh"> 清除已选照片</label>' +
+    '<span class="divider"></span>' +
+    '<button class="btn ghost" id="sealBtn" type="button">上传印章图片（红底白字）</button>' +
+    '<button class="btn ghost" id="sealClear" type="button" title="清除印章图片">×</button>' +
+    '<img id="sealThumb" alt="" style="display:none;width:34px;height:34px;object-fit:contain;border:1px solid var(--line);border-radius:6px;background:#fff;">' +
+    '<div class="tip">证件照会替换简历页左栏占位框；上传印章图片后，封面与简历眉栏的「姓」文字印章会换成图片（不传则保留文字印章，姓氏在“封面”组填写）。</div>';
+  return box;
+}
+function fieldGrid(page){
+  const grid = el('div', 'grid2');
+  for (const f of window.FIELDS.filter(x => x.page === page)) grid.appendChild(fieldItem(f));
+  return grid;
+}
+function listBlock(key){
+  const meta = LIST_META[key];
+  const block = el('div', 'list-block');
+  const title = el('h4', 'lb-title'); title.textContent = meta.label;
+  const items = el('div', 'list-items'); items.dataset.list = key;
+  const add = el('button', 'add-btn'); add.type = 'button';
+  add.dataset.act = 'add-list'; add.dataset.list = key; add.textContent = meta.add;
+  block.appendChild(title); block.appendChild(items); block.appendChild(add);
+  return block;
+}
+function buildForm(){
+  const form = $('#form');
+  form.innerHTML = '';
+  for (const g of GROUPS){
+    const d = el('details'); d.open = true;
+    const sum = el('summary');
+    sum.innerHTML = '<span>' + g.title + '</span><span class="num">' + (g.num || '可增删') + '</span>';
+    d.appendChild(sum);
+    const body = el('div', 'gbody');
+    if (g.photo) body.appendChild(photoCard());
+    if (g.lists) for (const key of g.lists) body.appendChild(listBlock(key));
+    else body.appendChild(fieldGrid(g.key));
+    if (g.extra) body.appendChild(fieldItem(window.FIELDS.find(f => f.id === g.extra)));
+    d.appendChild(body);
+    form.appendChild(d);
+  }
+}
+
+/* ---------- 列表条目渲染 ---------- */
+function fieldInput(list, i, k, v, wide){
+  const inp = el('input');
+  inp.type = 'text'; inp.dataset.bind = k; inp.dataset.i = i;
+  inp.value = v || '';
+  const m = LIST_META[list];
+  if (k === 'desc' || k === 'courses' || k === 'content'){ /* textarea */ }
+  inp.placeholder = '（留空则保留模板占位符）';
+  if (wide) inp.classList.add('full');
+  return inp;
+}
+function itemCard(key, item, i){
+  const meta = LIST_META[key];
+  const card = el('div', 'item-card');
+  card.dataset.i = i;
+  const head = el('div', 'item-head');
+  const no = el('span', 'item-no'); no.textContent = noLabel(key, i);
+  const del = el('button', 'del-btn'); del.type = 'button'; del.dataset.act = 'del-item'; del.textContent = '删除';
+  head.appendChild(no); head.appendChild(del);
+  card.appendChild(head);
+
+  if (meta.kind === 'skill'){
+    const row = el('div', 'skill-row');
+    const inp = el('input'); inp.type = 'text'; inp.dataset.bind = 'name'; inp.value = item.name || ''; inp.placeholder = '技能名称（留空则保留占位符）';
+    const lvs = el('div', 'lvbtns');
+    for (let n = 1; n <= 5; n++){
+      const b = el('button'); b.type = 'button'; b.dataset.act = 'lv'; b.dataset.lv = n; b.textContent = n;
+      if ((item.lv || 3) === n) b.classList.add('on');
+      lvs.appendChild(b);
+    }
+    row.appendChild(inp); row.appendChild(lvs);
+    card.appendChild(row);
+    return card;
+  }
+  if (meta.kind === 'honor'){
+    const grid = el('div', 'item-grid');
+    const y = el('input'); y.type = 'text'; y.dataset.bind = 'y'; y.value = item.y || ''; y.style.width = '100%'; y.placeholder = '年份，如 2024';
+    const t = el('input'); t.type = 'text'; t.dataset.bind = 't'; t.value = item.t || ''; t.placeholder = '名称，如 国家奖学金';
+    grid.appendChild(y); grid.appendChild(t);
+    card.appendChild(grid);
+    return card;
+  }
+  if (meta.kind === 'custom'){
+    const grid = el('div', 'item-grid');
+    const t = el('input'); t.type = 'text'; t.dataset.bind = 'title'; t.value = item.title || ''; t.placeholder = '栏目名称，如 证书 / 竞赛';
+    const c = el('textarea'); c.dataset.bind = 'content'; c.value = item.content || ''; c.rows = 4; c.placeholder = '栏目内容，每行一段；留空则保留空段';
+    c.classList.add('full');
+    grid.appendChild(t); grid.appendChild(c);
+    card.appendChild(grid);
+    return card;
+  }
+  // edu / entry / appendix
+  const grid = el('div', 'item-grid');
+  for (const [k, label] of meta.fields){
+    const wrap = el('label', 'fld');
+    wrap.style.marginBottom = '0';
+    const fl = el('span', 'fl'); fl.textContent = label;
+    let inp;
+    if ((k === 'desc' || k === 'courses') && (item[k] != null)){
+      inp = el('textarea'); inp.rows = 2;
+    } else {
+      inp = el('input'); inp.type = 'text';
+    }
+    inp.dataset.bind = k; inp.value = item[k] || ''; inp.placeholder = '（留空则保留占位符）';
+    if (k === 'desc' || k === 'courses' || k === 'count') wrap.classList.add('full');
+    if (k === 'count') inp.style.width = '100%';
+    wrap.appendChild(fl); wrap.appendChild(inp);
+    grid.appendChild(wrap);
+  }
+  card.appendChild(grid);
+  if (meta.kind === 'appendix'){
+    const imgRow = el('div', 'photo-box');
+    imgRow.style.marginBottom = '0'; imgRow.style.padding = '6px 8px'; imgRow.style.marginTop = '8px';
+    imgRow.innerHTML =
+      '<input type="file" accept="image/*" style="display:none">' +
+      '<button class="btn ghost" type="button" data-act="cert-upload" style="padding:4px 12px;font-size:12px;">上传证书图片（可选）</button>' +
+      '<button class="btn ghost" type="button" data-act="cert-clear" title="清除证书图片" style="padding:2px 10px;font-size:12px;">×</button>' +
+      '<img alt="" style="width:44px;height:31px;object-fit:cover;border:1px solid var(--line);border-radius:4px;background:#fff;' + (item.img ? '' : 'display:none;') + '"' + (item.img ? ' src="' + item.img + '"' : '') + '>';
+    card.appendChild(imgRow);
+  }
+  if (meta.kind === 'entry'){
+    const bullets = el('div', 'bullets');
+    (item.bullets || []).forEach((b, bi) => {
+      const row = el('div', 'bullet-row');
+      const inp = el('input'); inp.type = 'text'; inp.dataset.bind = 'bullets'; inp.dataset.bi = bi; inp.value = b || ''; inp.placeholder = '职责与成果 ' + (bi + 1);
+      const x = el('button', 'x'); x.type = 'button'; x.dataset.act = 'del-bullet'; x.dataset.bi = bi; x.textContent = '×';
+      row.appendChild(inp); row.appendChild(x);
+      bullets.appendChild(row);
+    });
+    const addB = el('button', 'mini-add'); addB.type = 'button'; addB.dataset.act = 'add-bullet'; addB.textContent = '＋ 添加要点';
+    card.appendChild(bullets); card.appendChild(addB);
+  }
+  return card;
+}
+function renderList(key){
+  const box = document.querySelector('.list-items[data-list="' + key + '"]');
+  if (!box) return;
+  const items = state.lists[key] || [];
+  if (!items.length){ box.innerHTML = '<div class="empty-hint">已全部删除 —— 该栏目不会出现在简历中，可在下方按钮重新添加。</div>'; return; }
+  box.innerHTML = items.map((item, i) => itemCard(key, item, i).outerHTML).join('');
+}
+function renderAllLists(){ for (const k of Object.keys(LIST_META)) renderList(k); }
+
+/* ---------- 表单事件（委托） ---------- */
+let timer = null;
+function schedule(){ clearTimeout(timer); timer = setTimeout(preview, 320); }
+
+$('#form').addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.id && t.id.startsWith('f_')){ state.fields[t.id.slice(2)] = t.value; schedule(); return; }
+  if (t.dataset && t.dataset.bind){
+    const card = t.closest('.item-card'); if (!card) return;
+    const key = t.closest('.list-items').dataset.list;
+    const i = +card.dataset.i;
+    const item = state.lists[key][i];
+    if (t.dataset.bi != null) item.bullets[+t.dataset.bi] = t.value;
+    else item[t.dataset.bind] = t.value;
+    schedule();
+  }
+});
+$('#form').addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.type !== 'file') return;
+  const card = t.closest('.item-card'); if (!card) return;
+  const key = card.closest('.list-items').dataset.list;
+  const i = +card.dataset.i;
+  const file = t.files && t.files[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')){ toast('请选择图片文件'); return; }
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  img.onload = () => {
+    const S = 480;
+    const sc = Math.min(1, S / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(img.width * sc));
+    cv.height = Math.max(1, Math.round(img.height * sc));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    state.lists[key][i].img = cv.toDataURL('image/jpeg', 0.85);
+    URL.revokeObjectURL(url);
+    renderList(key); schedule();
+  };
+  img.src = url;
+});
+$('#form').addEventListener('click', ev => {
+  const t = ev.target;
+  const act = t.dataset && t.dataset.act;
+  if (act === 'add-list'){
+    const key = t.dataset.list;
+    state.lists[key].push(defaultItem(key));
+    renderList(key); schedule();
+    return;
+  }
+  if (act === 'del-item'){
+    const card = t.closest('.item-card'); if (!card) return;
+    const key = card.closest('.list-items').dataset.list;
+    state.lists[key].splice(+card.dataset.i, 1);
+    renderList(key); schedule();
+    return;
+  }
+  if (act === 'add-bullet'){
+    const card = t.closest('.item-card'); if (!card) return;
+    const key = card.closest('.list-items').dataset.list;
+    state.lists[key][+card.dataset.i].bullets.push('');
+    renderList(key); schedule();
+    return;
+  }
+  if (act === 'del-bullet'){
+    const row = t.closest('.bullet-row'); const card = t.closest('.item-card'); if (!row || !card) return;
+    const key = card.closest('.list-items').dataset.list;
+    state.lists[key][+card.dataset.i].bullets.splice(+t.dataset.bi, 1);
+    renderList(key); schedule();
+    return;
+  }
+  if (act === 'cert-upload'){
+    const card = t.closest('.item-card'); if (!card) return;
+    const f = card.querySelector('input[type=file]'); if (f) f.click();
+    return;
+  }
+  if (act === 'cert-clear'){
+    const card = t.closest('.item-card'); if (!card) return;
+    const key = card.closest('.list-items').dataset.list;
+    state.lists[key][+card.dataset.i].img = '';
+    renderList(key); schedule();
+    return;
+  }
+  if (act === 'lv'){
+    const card = t.closest('.item-card'); if (!card) return;
+    const key = card.closest('.list-items').dataset.list;
+    state.lists[key][+card.dataset.i].lv = +t.dataset.lv;
+    card.querySelectorAll('.lvbtns button').forEach(b => b.classList.toggle('on', b === t));
+    schedule();
+  }
+});
+
+/* ---------- 预览 ---------- */
+const frame = $('#frame'), box = $('#box'), stage = $('#stage');
+function scalePreview(){
+  const s = Math.max(0.25, Math.min(1, (stage.clientWidth - 44) / 840));
+  box.style.transform = 'scale(' + s + ')';
+  box.style.height = (frame.offsetHeight * s) + 'px';
+}
+window.addEventListener('resize', scalePreview);
+frame.addEventListener('load', () => {
+  try {
+    const d = frame.contentDocument;
+    if (d && d.documentElement){
+      frame.style.height = Math.max(d.body ? d.body.scrollHeight : 0, d.documentElement.scrollHeight) + 'px';
+      scalePreview();
+    }
+  } catch (e) { /* ignore */ }
+});
+async function preview(){
+  $('#status').textContent = '正在更新预览…';
+  try {
+    const r = await fetch('/api/preview', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(state) });
+    if (!r.ok) throw new Error(await r.text());
+    frame.srcdoc = await r.text();
+    $('#status').textContent = '预览已更新（A4 页面，如内容超过一页会自动续页）';
+  } catch (e){
+    $('#status').textContent = '预览失败：' + e.message;
+  }
+}
+
+/* ---------- 照片 / 配色 / 操作 ---------- */
+let toastTimer = null;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+
+function setupPhoto(){
+  $('#photoBtn').addEventListener('click', () => $('#photo').click());
+  $('#photo').addEventListener('change', ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')){ toast('请选择图片文件'); return; }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const MAX = 480;
+      const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      state.photo = cv.toDataURL('image/jpeg', 0.85);
+      URL.revokeObjectURL(url);
+      $('#photoRefresh').checked = false;
+      toast('证件照已载入');
+      preview();
+    };
+    img.src = url;
+  });
+  $('#photoRefresh').addEventListener('change', () => { if ($('#photoRefresh').checked) $('#photo').value = ''; });
+  // 印章图片
+  $('#sealBtn').addEventListener('click', () => $('#sealFile').click());
+  $('#sealFile').addEventListener('change', ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')){ toast('请选择图片文件'); return; }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const S = 300;
+      const sc = Math.min(1, S / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.width * sc));
+      cv.height = Math.max(1, Math.round(img.height * sc));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      state.seal = cv.toDataURL('image/png');
+      URL.revokeObjectURL(url);
+      $('#sealThumb').src = state.seal; $('#sealThumb').style.display = '';
+      toast('印章图片已载入');
+      preview();
+    };
+    img.src = url;
+  });
+  $('#sealClear').addEventListener('click', () => {
+    state.seal = ''; $('#sealFile').value = ''; $('#sealThumb').style.display = 'none';
+    preview();
+  });
+  if (state.seal){ $('#sealThumb').src = state.seal; $('#sealThumb').style.display = ''; }
+}
+
+$('#accentDots').addEventListener('click', ev => {
+  const b = ev.target.closest('.dot'); if (!b) return;
+  state.accent = b.dataset.c;
+  document.querySelectorAll('.dot').forEach(d => d.classList.toggle('on', d === b));
+  schedule();
+});
+$('#styleBtns').addEventListener('click', ev => {
+  const b = ev.target.closest('.styleb'); if (!b) return;
+  state.style = b.dataset.style;
+  document.querySelectorAll('.styleb').forEach(x => x.classList.toggle('on', x === b));
+  schedule();
+});
+$('#saveBtn').addEventListener('click', async () => {
+  $('#status').textContent = '正在保存…';
+  try {
+    const r = await fetch('/api/save', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(state) });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.error || '保存失败');
+    toast('已保存为 我的简历.html');
+    $('#status').textContent = '已保存到 G:\\简历\\我的简历.html —— 可直接发给 HR 或打印';
+  } catch (e){ $('#status').textContent = '保存失败：' + e.message; }
+});
+$('#printBtn').addEventListener('click', () => {
+  const w = window.open('/我的简历.html');
+  if (w) setTimeout(() => { try { w.print(); } catch (e) { /* ignore */ } }, 900);
+});
+$('#resetBtn').addEventListener('click', async () => {
+  if (!confirm('确定「初始化」吗？将清空所有填写内容、照片、印章与样式选择，并删除已保存的“我的简历.html”。')) return;
+  try {
+    const r = await fetch('/api/reset', { method:'POST' });
+    const j = await r.json();
+    state = freshState();
+    if (j && j.state && typeof j.state === 'object'){
+      state.fields = j.state.fields || {};
+      if (j.state.lists) for (const k of Object.keys(state.lists)) if (Array.isArray(j.state.lists[k])) state.lists[k] = j.state.lists[k];
+      state.accent = ['cinnabar','indigo','forest'].includes(j.state.accent) ? j.state.accent : 'cinnabar';
+      state.style = ['classic','modern','ink'].includes(j.state.style) ? j.state.style : 'classic';
+    }
+    fillForm(); renderAllLists();
+    $('#photoRefresh').checked = false; $('#photo').value = '';
+    $('#sealFile').value = ''; $('#sealThumb').style.display = 'none';
+    document.querySelectorAll('.dot').forEach(d => d.classList.toggle('on', d.dataset.c === state.accent));
+    document.querySelectorAll('.styleb').forEach(b => b.classList.toggle('on', b.dataset.style === state.style));
+    preview();
+    toast('已初始化，恢复为空白模板');
+  } catch (e){ toast('初始化失败：' + e.message); }
+});
+$('#sampleBtn').addEventListener('click', () => {
+  if (!confirm('将填入一份示例内容（覆盖当前填写，不影响已保存的文件）。继续？')) return;
+  state = JSON.parse(JSON.stringify(SAMPLE));
+  fillForm(); renderAllLists();
+  $('#photoRefresh').checked = false; $('#photo').value = '';
+  $('#sealFile').value = ''; $('#sealThumb').style.display = 'none';
+  document.querySelectorAll('.dot').forEach(d => d.classList.toggle('on', d.dataset.c === state.accent));
+  document.querySelectorAll('.styleb').forEach(b => b.classList.toggle('on', b.dataset.style === state.style));
+  preview();
+  toast('已填入示例内容，请逐项改成你的信息');
+});
+
+/* ---------- 启动 ---------- */
+function fillForm(){
+  for (const f of window.FIELDS){
+    const inp = document.getElementById('f_' + f.id);
+    if (inp) inp.value = state.fields[f.id] || '';
+  }
+}
+(async function init(){
+  try {
+    const r = await fetch('/api/state');
+    if (!r.ok) throw new Error('state');
+    const s = await r.json();
+    if (s && typeof s === 'object'){
+      state = freshState();
+      state.fields = s.fields || {};
+      if (s.lists) for (const k of Object.keys(state.lists)) if (Array.isArray(s.lists[k])) state.lists[k] = s.lists[k];
+      state.accent = ['cinnabar','indigo','forest'].includes(s.accent) ? s.accent : 'cinnabar';
+      state.style = ['classic','modern','ink'].includes(s.style) ? s.style : 'classic';
+      state.photo = (typeof s.photo === 'string' && s.photo.startsWith('data:image/')) ? s.photo : '';
+      state.seal = (typeof s.seal === 'string' && s.seal.startsWith('data:image/')) ? s.seal : '';
+      document.querySelectorAll('.dot').forEach(d => d.classList.toggle('on', d.dataset.c === state.accent));
+      document.querySelectorAll('.styleb').forEach(b => b.classList.toggle('on', b.dataset.style === state.style));
+    }
+  } catch (e){ /* 用默认值 */ }
+  buildForm();
+  fillForm();
+  renderAllLists();
+  setupPhoto();
+  scalePreview();
+  preview();
+})();
+</script>
+</body>
+</html>

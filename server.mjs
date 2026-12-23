@@ -1,0 +1,304 @@
+// 简历可视化编辑器 · 本地服务器（零依赖，Node 18+）
+import { createServer } from 'node:http';
+import { readFile, writeFile, unlink, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = dirname(fileURLToPath(import.meta.url));
+const TEMPLATE = join(ROOT, '简历模板.html');   // 原始模板（保持不动）
+const EDITOR = join(ROOT, 'editor.html');       // 可视化编辑页面
+const OUTPUT = join(ROOT, '我的简历.html');     // 保存后的成品
+const STATE_FILE = join(ROOT, '简历内容.json'); // 已填内容（下次打开自动恢复）
+const HOST = '127.0.0.1';
+const PORT = 8899;
+
+// ==================== 固定字段映射（占位符 → 表单） ====================
+// mode:'all' 替换全部出现处；否则按 nth 替换第 N 处
+// 动态区域（技能 / 荣誉 / 教育 / 项目 / 实践 / 工作 / 附件行）由 state.lists 驱动，不在本表内
+const FIELDS = [
+  // —— 第 1 页 · 封面 ——
+  { id:'company',    page:'cover',     label:'应聘单位', token:'【XX 公司 / 单位名称】' },
+  { id:'job',        page:'cover',     label:'应聘岗位', token:'【XX 岗位】' },
+  { id:'name',       page:'cover',     label:'姓名（封面 / 求职信 / 简历共用）', token:'【姓名】', mode:'all' },
+  { id:'seal',       page:'cover',     label:'印章姓氏（一个字）', token:'【姓】', mode:'all', width:'5em' },
+  { id:'intent',     page:'cover',     label:'意向岗位', token:'【意向岗位，如：前端开发工程师】', mode:'all' },
+  { id:'phone',      page:'cover',     label:'电话', token:'【电话：138-0000-0000】', mode:'all' },
+  { id:'email',      page:'cover',     label:'邮箱', token:'【邮箱：name@example.com】', mode:'all' },
+  { id:'city',       page:'cover',     label:'现居城市', token:'【现居：上海】', mode:'all' },
+  { id:'coverDate',  page:'cover',     label:'封面日期（如 2025 年 3 月）', token:'【2025 年 X 月】' },
+  // —— 第 2 页 · 求职信 ——
+  { id:'salutation', page:'letter',    label:'收信称呼', token:'【招聘负责人 / 单位名称】' },
+  { id:'letterJob',  page:'letter',    label:'应聘岗位名称', token:'【岗位名称】', mode:'all' },
+  { id:'gradTime',   page:'letter',    label:'毕业时间', token:'【毕业时间】' },
+  { id:'school',     page:'letter',    label:'学校名称（仅求职信用；教育背景里的学校请在“教育背景”组填）', token:'【学校名称】', nth:1 },
+  { id:'letterMajor',page:'letter',    label:'专业名称', token:'【专业名称】' },
+  { id:'letterBg',   page:'letter',    label:'背景一句话', token:'【用一句话介绍与岗位相关的核心背景，如：有 X 年相关项目经验 / 专业方向与岗位高度对口】', textarea:true },
+  { id:'letterExp1', page:'letter',    label:'经历与能力一', token:'【主要经历与能力一，如：负责过 XX 项目，取得 XX 成果】', textarea:true },
+  { id:'letterExp2', page:'letter',    label:'经历与能力二', token:'【主要经历与能力二，如：担任 XX 职务 / 获得 XX 荣誉】', textarea:true },
+  { id:'letterQ',    page:'letter',    label:'匹配素质', token:'【与岗位匹配的技能与素质，如：良好的沟通协作能力与责任心】', textarea:true },
+  { id:'letterDate', page:'letter',    label:'落款日期', token:'【2025 年 X 月 X 日】' },
+  // —— 第 3 页 · 简历 · 左栏 ——
+  { id:'gender',     page:'basic',     label:'性别', token:'【男 / 女】' },
+  { id:'birth',      page:'basic',     label:'出生年月', token:'【2003.06】' },
+  { id:'nation',     page:'basic',     label:'民族', token:'【汉族】' },
+  { id:'origin',     page:'basic',     label:'籍贯', token:'【浙江杭州】' },
+  { id:'politics',   page:'basic',     label:'政治面貌', token:'【中共党员】' },
+  { id:'degree',     page:'basic',     label:'最高学历（仅基本情况用；教育背景的学历请在“教育背景”组填）', token:'【本科】', nth:1 },
+  { id:'selfEval',   page:'about',     label:'自我评价（2～3 行）', token:'【用 2～3 行概括性格特质、做事风格与核心竞争力，注意与岗位呼应。】', textarea:true },
+  { id:'hobby',      page:'about',     label:'兴趣爱好', token:'【阅读｜羽毛球｜摄影】' },
+  // —— 第 3 页 · 简历 · 主栏 ——
+  { id:'city2',      page:'objective', label:'期望城市', token:'【上海】' },
+  { id:'salary',     page:'objective', label:'期望薪资', token:'【面议】' },
+  { id:'workType',   page:'objective', label:'工作性质', token:'【全职 / 实习】' },
+  { id:'onboard',    page:'objective', label:'到岗时间', token:'【随时到岗】' },
+  { id:'decl',       page:'objective', label:'求职宣言（一句话）', token:'【一句话概括你的优势与求职目标。】', textarea:true },
+  // —— 第 4 页 · 附件 ——
+  { id:'aNote', page:'appendix', label:'备注（可选）', token:'【备注（可选）：如“以上证书原件备查”“作品集链接：xxx”。】', textarea:true },
+];
+
+// ==================== 动态区域（模板中以注释标记） ====================
+// kind: skill(名称+等级) / plain(按序替换字段) / entry(plain+要点列表) / appendix(plain+自动行号)
+// closeTag: 条目原型块的结束标签，用于把区域尾部（如 </ul></section>）与最后一个原型分开
+const REGIONS = {
+  skillsA:  { kind:'skill',    closeTag:'</li>',      fields:[] },
+  skillsB:  { kind:'skill',    closeTag:'</li>',      fields:[] },
+  honors:   { kind:'plain',    closeTag:'</li>',      fields:['y','t'] },
+  edus:     { kind:'plain',    closeTag:'</article>', fields:['school','time','degree','major','courses'] },
+  projects: { kind:'entry',    closeTag:'</article>', fields:['name','time','role','desc'] },
+  socials:  { kind:'entry',    closeTag:'</article>', fields:['name','time','role'] },
+  works:    { kind:'entry',    closeTag:'</article>', fields:['name','time','role','form'] },
+  appendix: { kind:'appendix', closeTag:'</tr>',      fields:['name','org','count'] },
+};
+
+const newEntry = () => ({ name:'', time:'', role:'', desc:'', bullets:['',''] });
+const DEFAULTS = {
+  skillsA: [{ name:'', lv:4 }, { name:'', lv:3 }, { name:'', lv:3 }],
+  skillsB: [{ name:'', lv:4 }],
+  honors:  [{ y:'', t:'' }, { y:'', t:'' }],
+  edus:    [{ school:'', time:'', degree:'', major:'', courses:'' }],
+  projects:[ newEntry(), newEntry() ],
+  socials: [ newEntry() ],
+  works:   [{ name:'', time:'', role:'', form:'', bullets:['',''] }],
+  appendix:[ { name:'', org:'', count:'' }, { name:'', org:'', count:'' }, { name:'', org:'', count:'' }, { name:'', org:'', count:'' }, { name:'', org:'', count:'' }, { name:'', org:'', count:'' } ],
+  customs: [],
+};
+
+// ==================== 渲染 ====================
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const CN = ['零','一','二','三','四','五','六','七','八','九'];
+function cnNum(n) {
+  if (n < 1) return '';
+  if (n < 10) return CN[n];
+  if (n < 20) return '十' + (n % 10 ? CN[n % 10] : '');
+  return CN[Math.floor(n / 10)] + '十' + (n % 10 ? CN[n % 10] : '');
+}
+
+// 按出现顺序替换模板中的第 N 个【…】占位符；值为空则保留占位符
+function replaceTokens(t, values) {
+  let i = 0;
+  return t.replace(/【[^】]*】/g, function (m) {
+    const v = values[i];
+    i += 1;
+    return (v != null && String(v).trim() !== '') ? esc(v) : m;
+  });
+}
+
+function renderItem(r, t, item, idx) {
+  let h = t;
+  if (r.kind === 'skill') {
+    if (item && item.name) h = replaceTokens(h, [item.name]);
+    const lv = Number(item && item.lv);
+    h = h.replace(/--lv:\d/, Number.isFinite(lv) ? `--lv:${clamp(lv,1,5)}` : '--lv:3');
+    return h;
+  }
+  if (r.kind === 'appendix') {
+    h = replaceTokens(h, [item.name, item.org, item.count]);
+    h = h.replace(/<td class="c">[^<]*<\/td>/, `<td class="c">${cnNum(idx + 1)}</td>`);
+    return h;
+  }
+  h = replaceTokens(h, r.fields.map(k => (item ? item[k] : '')));
+  if (r.kind === 'entry' && Array.isArray(item.bullets)) {
+    const ulMatch = h.match(/<ul class="entry-bullets">[\s\S]*?<\/ul>/);
+    if (ulMatch) {
+      if (item.bullets.length === 0) {
+        h = h.replace(ulMatch[0], '');
+      } else {
+        const lis = ulMatch[0].match(/<li>[\s\S]*?<\/li>/g) || [];
+        const newLis = item.bullets.map((b, bi) => {
+          const proto = lis[Math.min(bi, lis.length - 1)] || '<li>【要点】</li>';
+          const v = String(b == null ? '' : b).trim();
+          if (v) return proto.replace(/【[^】]*】/, () => esc(v));
+          return bi < lis.length ? proto : proto.replace(/【[^】]*】/, '【要点】');
+        });
+        h = h.replace(ulMatch[0], '<ul class="entry-bullets">' + newLis.join('') + '</ul>');
+      }
+    }
+  }
+  return h;
+}
+
+// 重建一个动态区域；items 为 null 时保持模板原样（未改动）
+// 区域 = 前缀（如栏目标题/表头）+ N 个 @item 原型 + 后缀（如 </ul></section>）；items 为空数组时整节消失
+function renderRegion(tpl, key, items) {
+  const r = REGIONS[key];
+  const open = `<!-- @region ${key} -->`;
+  const close = `<!-- @endregion ${key} -->`;
+  const oi = tpl.indexOf(open);
+  if (oi < 0) return tpl;
+  const start = oi + open.length;
+  const ei = tpl.indexOf(close, start);
+  if (ei < 0) return tpl;
+  if (items == null) return tpl;
+  const inner = tpl.slice(start, ei);
+  const mark = '<!-- @item -->';
+  const fi = inner.indexOf(mark);
+  if (fi < 0) return tpl;
+  const prefix = inner.slice(0, fi).trim();
+  const parts = inner.slice(fi + mark.length).split(mark);
+  let suffix = '';
+  if (r.closeTag) {
+    const last = parts[parts.length - 1];
+    const si = last.lastIndexOf(r.closeTag);
+    if (si >= 0) {
+      suffix = last.slice(si + r.closeTag.length).trim();
+      parts[parts.length - 1] = last.slice(0, si + r.closeTag.length);
+    }
+  }
+  const tpls = parts.map(s => s.trim());
+  const out = items.length
+    ? [prefix, ...items.map((item, i) => renderItem(r, tpls[Math.min(i, tpls.length - 1)] || '', item, i)), suffix].filter(Boolean).join('\n')
+    : '';
+  return tpl.slice(0, oi) + out + tpl.slice(ei + close.length);
+}
+
+// 自定义栏目：注入到 <!-- @custom-sections --> 处（简历页底部、通栏）
+function renderCustoms(tpl, customs) {
+  const list = (customs || []).filter(c => c && (String(c.title || '').trim() || String(c.content || '').trim()));
+  if (!list.length) return tpl.replace('<!-- @custom-sections -->', '');
+  const secs = list.map(c => {
+    const title = String(c.title || '').trim() || '自定义栏目';
+    const lines = String(c.content || '').split(/\n+/).map(s => s.trim()).filter(Boolean);
+    const ps = (lines.length ? lines : ['　']).map(l =>
+      `<p style="font:400 9.5pt/1.9 'Microsoft YaHei','PingFang SC',sans-serif;color:#2b2722;margin:0 0 1.5mm;">${esc(l)}</p>`).join('');
+    return `<section class="sec sec-wide" style="margin-top:5mm;">\n<h2 class="sec-title">${esc(title)}</h2>\n${ps}\n</section>`;
+  }).join('\n');
+  return tpl.replace('<!-- @custom-sections -->', secs);
+}
+
+const defaultState = () => ({ fields:{}, lists:JSON.parse(JSON.stringify(DEFAULTS)), accent:'cinnabar', style:'classic', photo:'', seal:'' });
+const nthReplace = (html, token, val, nth) => {
+  const n = nth == null ? 1 : nth;
+  const parts = html.split(token);
+  if (parts.length - 1 < n) return html;
+  return parts.slice(0, n).join(token) + val + parts.slice(n).join(token);
+};
+
+let tplCache = null, tplMtime = 0;
+async function template() {
+  const { mtimeMs } = await stat(TEMPLATE);
+  if (!tplCache || mtimeMs !== tplMtime) { tplCache = await readFile(TEMPLATE, 'utf8'); tplMtime = mtimeMs; }
+  return tplCache;
+}
+
+function render(tpl, state) {
+  const fields = state.fields || {};
+  const lists = state.lists || {};
+  const accent = ['cinnabar','indigo','forest'].includes(state.accent) ? state.accent : 'cinnabar';
+  let html = tpl.replace('data-accent="cinnabar"', `data-accent="${accent}"`);
+  const style = ['classic','modern','ink'].includes(state.style) ? state.style : 'classic';
+  html = html.replace('data-style="classic"', `data-style="${style}"`);
+  // 印章图片：替换封面与眉栏的文字印章（不传图片则保留【姓】文字印章）
+  if (typeof state.seal === 'string' && state.seal.startsWith('data:image/')) {
+    html = html.split('<div class="seal" aria-hidden="true"><span>【姓】</span></div>')
+               .join(`<div class="seal seal-img" aria-hidden="true" style="background-image:url('${state.seal}')"></div>`);
+  }
+  for (const key of Object.keys(REGIONS)) html = renderRegion(html, key, lists[key]);
+  // 技能区两个分组都删光时，整节「特长技能」消失
+  if (Array.isArray(lists.skillsA) && lists.skillsA.length === 0 && Array.isArray(lists.skillsB) && lists.skillsB.length === 0) {
+    html = html.replace(/<section class="sec" id="skills">[\s\S]*?<\/section>/, '');
+  }
+  // 附件证书图集：带图片的附件行在表格下方生成缩略图
+  const certImgs = (lists.appendix || []).filter(a => a && typeof a.img === 'string' && a.img.startsWith('data:image/'));
+  if (certImgs.length) {
+    const cards = certImgs.map(a =>
+      `<figure class="cert-card"><img src="${a.img}" alt=""><figcaption class="cert-cap">${esc(a.name || '')}${a.org ? ' · ' + esc(a.org) : ''}</figcaption></figure>`).join('\n');
+    html = html.replace('<!-- @cert-grid -->', `<div class="cert-grid">${cards}</div>`);
+  } else {
+    html = html.replace('<!-- @cert-grid -->', '');
+  }
+  for (const f of FIELDS) {
+    const v = fields[f.id];
+    if (v == null || String(v).trim() === '') continue;
+    html = f.mode === 'all' ? html.split(f.token).join(esc(v)) : nthReplace(html, f.token, esc(v), f.nth);
+  }
+  html = renderCustoms(html, lists.customs);
+  if (typeof state.photo === 'string' && state.photo.startsWith('data:image/')) {
+    html = html.replace(/<div class="photo">[\s\S]*?<\/div>/,
+      `<img src="${state.photo}" alt="证件照" style="width:22mm;height:31mm;object-fit:cover;display:block;margin:0 auto 3mm;">`);
+  }
+  return html;
+}
+
+// ==================== HTTP ====================
+function readBody(req, limit = 10 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('body too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function normalizeState(state) {
+  const base = defaultState();
+  const lists = { ...base.lists };
+  if (state.lists && typeof state.lists === 'object') {
+    for (const k of Object.keys(lists)) {
+      if (Array.isArray(state.lists[k])) lists[k] = state.lists[k];
+    }
+  }
+  return { ...base, ...state, lists };
+}
+
+const server = createServer(async (req, res) => {
+  const send = (code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
+  try {
+    const u = new URL(req.url, `http://${HOST}:${PORT}`);
+    const p = decodeURIComponent(u.pathname);
+
+    if (p === '/')                      return send(200, await readFile(EDITOR, 'utf8'), 'text/html; charset=utf-8');
+    if (p === '/fields.js')             return send(200, `window.FIELDS=${JSON.stringify(FIELDS)};\nwindow.DEFAULTS=${JSON.stringify(DEFAULTS)};`, 'text/javascript; charset=utf-8');
+    if (p === '/简历模板.html')          return send(200, await template(), 'text/html; charset=utf-8');
+    if (p === '/我的简历.html') {
+      if (existsSync(OUTPUT)) return send(200, await readFile(OUTPUT, 'utf8'), 'text/html; charset=utf-8');
+      return send(200, render(await template(), defaultState()), 'text/html; charset=utf-8');
+    }
+    if (p === '/api/state' && req.method === 'GET') {
+      if (!existsSync(STATE_FILE)) return send(200, JSON.stringify(defaultState()));
+      const saved = normalizeState(JSON.parse(await readFile(STATE_FILE, 'utf8')));
+      return send(200, JSON.stringify(saved));
+    }
+    if (p === '/api/preview' && req.method === 'POST') {
+      const state = normalizeState(JSON.parse(await readBody(req)));
+      return send(200, render(await template(), state), 'text/html; charset=utf-8');
+    }
+    if (p === '/api/save' && req.method === 'POST') {
+      const state = normalizeState(JSON.parse(await readBody(req)));
+      await writeFile(OUTPUT, render(await template(), state), 'utf8');
+      await writeFile(STATE_FILE, JSON.stringify(state), 'utf8');
+      return send(200, JSON.stringify({ ok:true, file:'我的简历.html' }));
+    }
+    if (p === '/api/reset' && req.method === 'POST') {
+      if (existsSync(OUTPUT)) await unlink(OUTPUT);
+      if (existsSync(STATE_FILE)) await unlink(STATE_FILE);
+      return send(200, JSON.stringify({ ok:true, state: defaultState() }));
+    }
+    send(404, JSON.stringify({ error:'not found' }));
+  } catch (e) {
+    try { send(500, JSON.stringify({ error: String((e && e.message) || e) })); } catch { /* ignore */ }
+  }
+});
+
+server.listen(PORT, HOST, () => console.log(`简历编辑器已启动: http://${HOST}:${PORT}/`));
